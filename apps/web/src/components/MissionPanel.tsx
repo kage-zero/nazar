@@ -1,6 +1,7 @@
 import type { Mission } from '@nazar/contracts';
 import { useId, useState, type SyntheticEvent } from 'react';
 import { ApiError } from '../api/client';
+import type { LiveIngestProgress } from './PipelinePlan';
 import { Button, Card, Tag } from './ui';
 import { TelemetryUpload } from './TelemetryUpload';
 import { VideoUpload } from './VideoUpload';
@@ -76,6 +77,7 @@ export function MissionPanel({
   list,
   selected,
   error,
+  liveIngest = null,
   onSelect,
   onCreate,
   onChange,
@@ -83,6 +85,7 @@ export function MissionPanel({
   list: Mission[] | null;
   selected: Mission | null;
   error: string | null;
+  liveIngest?: LiveIngestProgress | null | undefined;
   onSelect: (id: string) => void;
   onCreate: (name: string) => Promise<void>;
   onChange: () => void;
@@ -111,9 +114,10 @@ export function MissionPanel({
           {selected ? selected.name : 'No missions yet'}
         </h2>
         {selected?.video ? (
-          <Tag tone={selected.video.status === 'ready' ? 'mint' : 'mist'}>
-            {selected.video.status === 'uploading' &&
-            selected.video.progress?.phase === 'receiving_frames'
+          <Tag tone={liveIngest || selected.video.status === 'ready' ? 'mint' : 'mist'}>
+            {liveIngest ||
+            (selected.video.status === 'uploading' &&
+              selected.video.progress?.phase === 'receiving_frames')
               ? 'Receiving frames'
               : (STATUS_TAG[selected.video.status] ?? selected.video.status)}
           </Tag>
@@ -147,7 +151,12 @@ export function MissionPanel({
       <div className="mt-6 flex flex-col gap-6">
         {selected ? (
           <>
-            <VideoUpload key={selected.id} mission={selected} onChange={onChange} />
+            <VideoUpload
+              key={selected.id}
+              mission={selected}
+              liveIngest={liveIngest}
+              onChange={onChange}
+            />
             <TelemetryUpload key={`t-${selected.id}`} mission={selected} onChange={onChange} />
           </>
         ) : (

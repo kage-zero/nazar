@@ -5,6 +5,7 @@ import { assets } from '../api/missions';
 import { useNow } from '../api/useNow';
 import { uploadFile } from '../lib/upload';
 import { checkVideoFile, formatBytes, VIDEO_EXTENSIONS, type VideoCheck } from '../lib/videoFile';
+import type { LiveIngestProgress } from './PipelinePlan';
 import { Button, Tag } from './ui';
 
 const MAX_UPLOAD_BYTES = 2048 * 1024 * 1024;
@@ -56,7 +57,15 @@ function Progress({
 }
 
 /** Choose → upload in resumable chunks → server validation with live progress. */
-export function VideoUpload({ mission, onChange }: { mission: Mission; onChange: () => void }) {
+export function VideoUpload({
+  mission,
+  liveIngest = null,
+  onChange,
+}: {
+  mission: Mission;
+  liveIngest?: LiveIngestProgress | null | undefined;
+  onChange: () => void;
+}) {
   const inputId = useId();
   const hintId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -66,7 +75,9 @@ export function VideoUpload({ mission, onChange }: { mission: Mission; onChange:
   const [dragging, setDragging] = useState(false);
   const [transfer, setTransfer] = useState<Transfer>({ state: 'idle' });
   const video: Asset | null | undefined = mission.video;
-  const receiving = video?.status === 'uploading' && video.progress?.phase === 'receiving_frames';
+  const receiving =
+    liveIngest !== null ||
+    (video?.status === 'uploading' && video.progress?.phase === 'receiving_frames');
   const nowMs = useNow(receiving);
 
   useEffect(
@@ -153,11 +164,11 @@ export function VideoUpload({ mission, onChange }: { mission: Mission; onChange:
     );
   }
 
-  if (receiving && video.progress) {
-    const p = video.progress;
-    const count = p.completed ?? 0;
-    const label = p.total
-      ? `Receiving & processing drone frames (${count} / ${p.total})`
+  if (receiving && video && (liveIngest !== null || video.progress)) {
+    const count = liveIngest?.completed ?? video.progress?.completed ?? 0;
+    const total = liveIngest?.total ?? video.progress?.total ?? undefined;
+    const label = total
+      ? `Receiving & processing drone frames (${count} / ${total})`
       : `Receiving & processing drone frames (${count} processed)`;
     const frameTag = count > 0 ? `Frame #${count}` : 'Waiting for Frame #1';
     const perFrameSteps = [
@@ -172,7 +183,16 @@ export function VideoUpload({ mission, onChange }: { mission: Mission; onChange:
           <Tag tone="mint">Drone uplink live</Tag>
           <span className="font-mono text-xs text-slate">{formatBytes(video.received_bytes)}</span>
         </div>
-        <Progress label={label} value={count} max={p.total ?? undefined} />
+        <Progress label={label} value={count} max={total} />
+        {video.status === 'ready' && count > 0 && (
+          <div className="overflow-hidden rounded-card-sm bg-carbon">
+            <img
+              src={assets.imageUrl(video.id, 'thumbs', total ? Math.min(count, total) : count)}
+              alt={`Incoming drone frame ${count}`}
+              className="h-32 w-full object-contain"
+            />
+          </div>
+        )}
         <ul className="flex flex-col gap-1.5 rounded-card-sm bg-mist p-3 font-mono text-xs">
           {perFrameSteps.map((step, idx) => {
             const active = count > 0 && idx === activeStep;
@@ -195,8 +215,8 @@ export function VideoUpload({ mission, onChange }: { mission: Mission; onChange:
           })}
         </ul>
         <p className="text-sm text-slate">
-          Processing incoming drone frames in real time. Full 3D geometry and surface fusion start
-          automatically when the stream completes.
+          Processing incoming drone frames in real time. Full 3D geometry and surface fusion
+          continue automatically once all frames arrive.
         </p>
       </div>
     );

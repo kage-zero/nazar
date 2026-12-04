@@ -105,7 +105,7 @@ export function PipelinePlan({
   liveIngest?: LiveIngestProgress | null | undefined;
 }) {
   const states = new Map(job?.stages.map((s) => [s.stage, s]));
-  const activeIngest = job === null && liveIngest !== null;
+  const activeIngest = liveIngest !== null;
   const now = useNow((job !== null && !isTerminal(job)) || activeIngest);
   const frameNum = liveIngest?.completed ?? 0;
   const ingestCycle = activeIngest && frameNum > 0 ? Math.floor(now / 1800) % 3 : -1;
@@ -116,12 +116,12 @@ export function PipelinePlan({
           Reconstruction pipeline
         </h2>
         <Tag tone={activeIngest ? 'mint' : 'mist'}>
-          {job
-            ? `Attempt ${String(job.attempt)}`
-            : activeIngest
-              ? frameNum > 0
-                ? `Live · Frame #${frameNum}`
-                : 'Live · Waiting for frames'
+          {activeIngest
+            ? frameNum > 0
+              ? `Live · Frame #${frameNum}`
+              : 'Live · Waiting for frames'
+            : job
+              ? `Attempt ${String(job.attempt)}`
               : 'No job yet'}
         </Tag>
       </div>
@@ -129,11 +129,11 @@ export function PipelinePlan({
         {PIPELINE_STAGES.map((stage, index) => {
           const copy = STAGE_COPY[stage];
           const state = states.get(stage);
-          let run: StageRunState = state?.state ?? 'pending';
-          let detail = state ? (state.reason ?? progressText(state)) : null;
-          const planned = job?.estimate?.stages[stage];
-          let fraction = run === 'running' ? stageFraction(state) : null;
-          const elapsed = run === 'running' ? stageElapsedS(state, now) : 0;
+          let run: StageRunState = activeIngest ? 'pending' : (state?.state ?? 'pending');
+          let detail = activeIngest ? null : state ? (state.reason ?? progressText(state)) : null;
+          const planned = activeIngest ? undefined : job?.estimate?.stages[stage];
+          let fraction = !activeIngest && run === 'running' ? stageFraction(state) : null;
+          const elapsed = !activeIngest && run === 'running' ? stageElapsedS(state, now) : 0;
 
           if (activeIngest) {
             if (stage === 'preprocessing') {
@@ -213,7 +213,7 @@ export function PipelinePlan({
           );
         })}
       </ol>
-      {!job && (
+      {(!job || activeIngest) && (
         <p className="mt-4 text-sm text-slate">
           {activeIngest
             ? 'Analysing each incoming drone frame in real time; multi-view geometry and 3D fusion will complete once all frames arrive.'

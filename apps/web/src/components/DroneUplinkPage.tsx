@@ -6,6 +6,7 @@ import { jobs } from '../api/jobs';
 import { assets, missions } from '../api/missions';
 import { useApiStatus } from '../api/useApiStatus';
 import { useSession } from '../api/useSession';
+import { DRONE_FRAME_DELAY_MS } from '../lib/dronePacing';
 import { uploadFile } from '../lib/upload';
 import { checkVideoFile, formatBytes, VIDEO_EXTENSIONS, type VideoCheck } from '../lib/videoFile';
 import { ApiStatusBadge } from './ApiStatusBadge';
@@ -16,7 +17,6 @@ const MAX_UPLOAD_BYTES = 2048 * 1024 * 1024;
 const MAX_STREAM_FRAMES = 40;
 const MAX_FRAME_LONG_SIDE = 1280;
 const JPEG_QUALITY = 0.9;
-const STREAM_PACE_MS = 5500;
 
 type SourceMode = 'video' | 'camera';
 
@@ -246,7 +246,10 @@ export function DroneUplinkPage() {
     setStartedJob(null);
   };
 
-  /** Stream frames extracted from the uploaded video file one-by-one to Laptop B. */
+  /**
+   * Extract & transmit all frames immediately so the backend starts full reconstruction right
+   * away, while pacing the frontend frame-by-frame transmission feed via `DRONE_FRAME_DELAY_MS`.
+   */
   const streamVideoFrames = async () => {
     if (!selection?.check.ok || busy) return;
     const file = selection.file;
@@ -254,7 +257,7 @@ export function DroneUplinkPage() {
     abortRef.current = abort;
     resetRunState();
     setBusy(true);
-    setPhaseLabel('Decoding video in browser…');
+    setPhaseLabel('Initialising Ground Station uplink…');
 
     let videoEl: HTMLVideoElement | null = null;
     try {
@@ -266,7 +269,7 @@ export function DroneUplinkPage() {
       const times = Array.from({ length: desired }, (_, i) => Math.min(duration - 0.05, i * step));
 
       setTotalTarget(times.length);
-      pushLog(`Loaded ${file.name} (${duration.toFixed(1)}s) -> extracting ${times.length} frames`);
+      pushLog(`Loaded ${file.name} (${duration.toFixed(1)}s) -> preparing ${times.length} frames`);
 
       const name = missionName.trim() || defaultMissionName();
       const created = await ingest.createSession({
@@ -280,11 +283,11 @@ export function DroneUplinkPage() {
       pushLog(`Connected to Ground Station · mission ${created.mission.id.slice(0, 8)}`);
 
       const canvas = document.createElement('canvas');
-      let totalBytes = 0;
+      const buffered: Array<SentFrame & { width: number; height: number }> = [];
 
       for (let i = 0; i < times.length; i += 1) {
         const t = times[i] ?? 0;
-        setPhaseLabel(`Streaming frame ${i + 1} / ${times.length} to Ground Station…`);
+        setPhaseLabel(`Transmitting frame batch (${i + 1} / ${times.length}) to Ground Station…`);
         await seekVideo(videoEl, t, abort.signal);
         drawScaledFrame(videoEl, canvas);
         const blob = await canvasToJpeg(canvas);
@@ -295,27 +298,19 @@ export function DroneUplinkPage() {
           Math.round(t * 30),
           abort.signal,
         );
-        totalBytes += ack.bytes_received;
-        setBytesSent(totalBytes);
-
         const previewUrl = URL.createObjectURL(blob);
         previewUrlsRef.current.push(previewUrl);
-        setSentFrames((prev) => [
-          ...prev,
-          { number: ack.frame_number, t, bytes: ack.bytes_received, previewUrl },
-        ]);
-        pushLog(
-          `Frame #${ack.frame_number} (${ack.width}x${ack.height}, ${formatBytes(ack.bytes_received)}, t=${t.toFixed(1)}s) -> OK`,
-        );
-        if (i < times.length - 1) {
-          setPhaseLabel(
-            `Frame #${ack.frame_number} / ${times.length} sent · Ground Station processing frame (next in ${(STREAM_PACE_MS / 1000).toFixed(1)} s)…`,
-          );
-          await wait(STREAM_PACE_MS, abort.signal);
-        }
+        buffered.push({
+          number: ack.frame_number,
+          t,
+          bytes: ack.bytes_received,
+          width: ack.width,
+          height: ack.height,
+          previewUrl,
+        });
       }
 
-      setPhaseLabel('Finalising uplink & starting 3D reconstruction…');
+      // Immediately start backend preflight + full GPU reconstruction with all frames.
       const done = await ingest.completeSession(created.asset.id, {
         autoStart,
         pipeline: 'standard',
@@ -323,14 +318,43 @@ export function DroneUplinkPage() {
         fps,
       });
       setStartedJob(done.job);
+
+      if (DRONE_FRAME_DELAY_MS === 0) {
+        setSentFrames(buffered);
+        setBytesSent(buffered.reduce((acc, f) => acc + f.bytes, 0));
+        for (const f of buffered) {
+          pushLog(
+            `Frame #${f.number} (${f.width}x${f.height}, ${formatBytes(f.bytes)}, t=${f.t.toFixed(1)}s) -> OK`,
+          );
+        }
+      } else {
+        let displayedBytes = 0;
+        for (let i = 0; i < buffered.length; i += 1) {
+          const f = buffered[i];
+          if (!f) continue;
+          displayedBytes += f.bytes;
+          setBytesSent(displayedBytes);
+          setSentFrames((prev) => [...prev, f]);
+          pushLog(
+            `Frame #${f.number} (${f.width}x${f.height}, ${formatBytes(f.bytes)}, t=${f.t.toFixed(1)}s) -> OK`,
+          );
+          if (i < buffered.length - 1) {
+            setPhaseLabel(
+              `Frame #${f.number} / ${buffered.length} sent · Ground Station processing (next in ${(DRONE_FRAME_DELAY_MS / 1000).toFixed(1)} s)…`,
+            );
+            await wait(DRONE_FRAME_DELAY_MS, abort.signal);
+          }
+        }
+      }
+
       setPhaseLabel(
         done.job
-          ? `Uplink complete · GPU job queued (${done.job.id.slice(0, 8)})`
+          ? `Uplink complete · GPU job running (${done.job.id.slice(0, 8)})`
           : 'Uplink complete · frames ready on Ground Station',
       );
       pushLog(
         done.job
-          ? `Ground Station auto-started reconstruction job ${done.job.id.slice(0, 8)}`
+          ? `Ground Station reconstruction job ${done.job.id.slice(0, 8)} active`
           : 'Ground Station saved all frames.',
       );
     } catch (e) {
@@ -484,7 +508,7 @@ export function DroneUplinkPage() {
         }
       };
 
-      const intervalMs = Math.max(STREAM_PACE_MS, Math.round(1000 / fps));
+      const intervalMs = Math.max(DRONE_FRAME_DELAY_MS || 250, Math.round(1000 / fps));
       cameraTimerRef.current = window.setInterval(() => {
         void captureAndSend();
       }, intervalMs);

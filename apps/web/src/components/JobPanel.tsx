@@ -25,7 +25,7 @@ import { isTerminal } from '../lib/jobState';
 import { jobMethod, METHOD_TAG } from '../lib/provenance';
 import type { StreamState } from '../lib/jobStream';
 import { Contributions } from './Contributions';
-import { STAGE_COPY } from './PipelinePlan';
+import { STAGE_COPY, type LiveIngestProgress } from './PipelinePlan';
 import { RunProgress } from './RunProgress';
 import { RunSetup } from './RunSetup';
 import { Button, Card, Tag } from './ui';
@@ -129,6 +129,8 @@ interface Props {
   workers: WorkerPresence[];
   /** The ready video's preflight report (duration), for the frames preview. */
   report: PreflightReport | null;
+  /** Active laptop-to-laptop frame stream progress while frames are arriving visually. */
+  liveIngest?: LiveIngestProgress | null | undefined;
   /** `fps` null = automatic frame count. */
   onStart: (pipeline: PipelineMode, compute: ComputeTarget, fps: number | null) => Promise<void>;
   onCancel: () => Promise<void>;
@@ -144,6 +146,7 @@ export function JobPanel({
   error,
   workers,
   report,
+  liveIngest = null,
   onStart,
   onCancel,
   onRetry,
@@ -192,6 +195,27 @@ export function JobPanel({
   const showStart = loaded && canStart && finished;
   const outputs = job?.status === 'completed' ? job.artifacts : [];
   const method = job ? jobMethod(job.artifacts) : null;
+
+  if (liveIngest) {
+    return (
+      <Card aria-labelledby="job-heading" data-testid="job-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="job-heading" className="mono-label text-slate">
+            Reconstruction job
+          </h2>
+          <Tag tone="mint">Live uplink</Tag>
+        </div>
+        <p className="mt-4 text-lg font-medium" role="status" aria-live="polite">
+          Receiving frame #{liveIngest.completed}
+          {liveIngest.total ? ` of ${liveIngest.total}` : ''}…
+        </p>
+        <p className="mt-2 text-sm text-slate">
+          Running per-frame quality scoring and dynamic object masking as frames arrive. Full
+          multi-view geometry and 3D reconstruction progress will appear once the stream completes.
+        </p>
+      </Card>
+    );
+  }
 
   return (
     <Card aria-labelledby="job-heading" data-testid="job-panel">

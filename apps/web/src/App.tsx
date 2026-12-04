@@ -3,6 +3,7 @@ import { useApiStatus } from './api/useApiStatus';
 import { useJob } from './api/useJob';
 import { useMissions } from './api/useMissions';
 import { usePreflight } from './api/usePreflight';
+import { useNow } from './api/useNow';
 import { useSession } from './api/useSession';
 import { AuthCard } from './components/AuthCard';
 import { Header } from './components/Header';
@@ -13,7 +14,8 @@ import { PreflightPanel } from './components/PreflightPanel';
 import { ReadinessPanel } from './components/ReadinessPanel';
 import { Card } from './components/ui';
 import { Viewport } from './components/Viewport';
-import { displayCloud, displayMesh, displaySplat } from './lib/jobState';
+import { computeArrivalTimeline, DRONE_FRAME_DELAY_MS } from './lib/dronePacing';
+import { displayCloud, displayMesh, displaySplat, isTerminal } from './lib/jobState';
 import { useViewerStore } from './state/viewerStore';
 
 export function App() {
@@ -32,6 +34,19 @@ export function App() {
   const splat = displaySplat(job.job);
 
   const selectedVideo = missions.selected?.video ?? null;
+  const isDroneIngest = preflight?.warnings.some((w) => w.code === 'live_frame_ingest') ?? false;
+  const jobTerminal = job.job !== null && isTerminal(job.job);
+  const nowMs = useNow(isDroneIngest && readyVideo !== null && !jobTerminal);
+  const arrival =
+    isDroneIngest && readyVideo && preflight
+      ? computeArrivalTimeline(
+          preflight.keyframes.length,
+          readyVideo.updated_at,
+          nowMs,
+          DRONE_FRAME_DELAY_MS,
+          jobTerminal,
+        )
+      : { active: false, revealed: 0, total: 0 };
   const liveIngest =
     selectedVideo?.status === 'uploading' &&
     selectedVideo.progress?.phase === 'receiving_frames' &&
@@ -40,7 +55,9 @@ export function App() {
           completed: selectedVideo.progress.completed ?? 0,
           total: selectedVideo.progress.total ?? null,
         }
-      : null;
+      : arrival.active
+        ? { completed: arrival.revealed, total: arrival.total }
+        : null;
 
   useEffect(() => {
     setLayers(cloud, path, mesh, splat);
@@ -81,6 +98,7 @@ export function App() {
                 list={missions.list}
                 selected={missions.selected}
                 error={missions.error}
+                liveIngest={liveIngest}
                 onSelect={missions.select}
                 onCreate={missions.create}
                 onChange={() => {
@@ -110,6 +128,9 @@ export function App() {
                     : []
                 }
                 report={preflight}
+                liveIngest={
+                  arrival.active ? { completed: arrival.revealed, total: arrival.total } : null
+                }
                 onStart={job.start}
                 onCancel={job.cancel}
                 onRetry={job.retry}
@@ -123,7 +144,9 @@ export function App() {
           </div>
         </div>
 
-        {readyVideo && <PreflightPanel key={readyVideo.id} assetId={readyVideo.id} />}
+        {readyVideo && !arrival.active && (
+          <PreflightPanel key={readyVideo.id} assetId={readyVideo.id} />
+        )}
 
         <PipelinePlan job={job.job} liveIngest={liveIngest} />
       </main>

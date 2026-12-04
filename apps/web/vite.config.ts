@@ -5,6 +5,7 @@ import { defineConfig } from 'vitest/config';
 const apiTarget = process.env.NAZAR_API_PROXY_TARGET ?? 'http://127.0.0.1:8000';
 
 export default defineConfig({
+  envDir: '../..',
   plugins: [react(), tailwindcss()],
   // The 3D viewer is lazy-loaded; pre-bundle its deps at startup so Vite never
   // re-optimizes and reloads the page the first time the viewer chunk is requested.

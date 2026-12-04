@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { missions as api } from './missions';
 
 const ACTIVE_POLL_MS = 700;
-const LIST_POLL_MS = 2500;
+const LIST_POLL_MS = 1200;
 const PARAM = 'mission';
 
 /** The selected mission lives in the URL so a reload or shared link reopens it. */
