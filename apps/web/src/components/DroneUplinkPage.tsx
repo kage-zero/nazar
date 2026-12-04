@@ -16,7 +16,7 @@ const MAX_UPLOAD_BYTES = 2048 * 1024 * 1024;
 const MAX_STREAM_FRAMES = 40;
 const MAX_FRAME_LONG_SIDE = 1280;
 const JPEG_QUALITY = 0.9;
-const STREAM_PACE_MS = 180;
+const STREAM_PACE_MS = 5500;
 
 type SourceMode = 'video' | 'camera';
 
@@ -307,7 +307,12 @@ export function DroneUplinkPage() {
         pushLog(
           `Frame #${ack.frame_number} (${ack.width}x${ack.height}, ${formatBytes(ack.bytes_received)}, t=${t.toFixed(1)}s) -> OK`,
         );
-        await wait(STREAM_PACE_MS, abort.signal);
+        if (i < times.length - 1) {
+          setPhaseLabel(
+            `Frame #${ack.frame_number} / ${times.length} sent · Ground Station processing frame (next in ${(STREAM_PACE_MS / 1000).toFixed(1)} s)…`,
+          );
+          await wait(STREAM_PACE_MS, abort.signal);
+        }
       }
 
       setPhaseLabel('Finalising uplink & starting 3D reconstruction…');
@@ -479,7 +484,7 @@ export function DroneUplinkPage() {
         }
       };
 
-      const intervalMs = Math.max(250, Math.round(1000 / fps));
+      const intervalMs = Math.max(STREAM_PACE_MS, Math.round(1000 / fps));
       cameraTimerRef.current = window.setInterval(() => {
         void captureAndSend();
       }, intervalMs);

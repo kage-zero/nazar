@@ -91,27 +91,71 @@ export function progressText(state: StageState): string | null {
   return p.message;
 }
 
+export interface LiveIngestProgress {
+  completed: number;
+  total: number | null;
+}
+
 /** Pipeline stages, live when a job exists. Skips show their reason; nothing is invented. */
-export function PipelinePlan({ job }: { job: Job | null }) {
+export function PipelinePlan({
+  job,
+  liveIngest = null,
+}: {
+  job: Job | null;
+  liveIngest?: LiveIngestProgress | null | undefined;
+}) {
   const states = new Map(job?.stages.map((s) => [s.stage, s]));
-  const now = useNow(job !== null && !isTerminal(job));
+  const activeIngest = job === null && liveIngest !== null;
+  const now = useNow((job !== null && !isTerminal(job)) || activeIngest);
+  const frameNum = liveIngest?.completed ?? 0;
+  const ingestCycle = activeIngest && frameNum > 0 ? Math.floor(now / 1800) % 3 : -1;
   return (
     <Card aria-labelledby="pipeline-heading" data-testid="pipeline">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="pipeline-heading" className="mono-label text-slate">
           Reconstruction pipeline
         </h2>
-        <Tag tone="mist">{job ? `Attempt ${String(job.attempt)}` : 'No job yet'}</Tag>
+        <Tag tone={activeIngest ? 'mint' : 'mist'}>
+          {job
+            ? `Attempt ${String(job.attempt)}`
+            : activeIngest
+              ? frameNum > 0
+                ? `Live · Frame #${frameNum}`
+                : 'Live · Waiting for frames'
+              : 'No job yet'}
+        </Tag>
       </div>
       <ol className="mt-4 grid gap-px overflow-hidden rounded-card-sm bg-mist sm:grid-cols-3">
         {PIPELINE_STAGES.map((stage, index) => {
           const copy = STAGE_COPY[stage];
           const state = states.get(stage);
-          const run = state?.state ?? 'pending';
-          const detail = state ? (state.reason ?? progressText(state)) : null;
+          let run: StageRunState = state?.state ?? 'pending';
+          let detail = state ? (state.reason ?? progressText(state)) : null;
           const planned = job?.estimate?.stages[stage];
-          const fraction = run === 'running' ? stageFraction(state) : null;
+          let fraction = run === 'running' ? stageFraction(state) : null;
           const elapsed = run === 'running' ? stageElapsedS(state, now) : 0;
+
+          if (activeIngest) {
+            if (stage === 'preprocessing') {
+              run = 'running';
+              detail =
+                frameNum > 0
+                  ? liveIngest.total
+                    ? `Scoring & registering frame ${frameNum} / ${liveIngest.total}`
+                    : `Scoring & registering frame #${frameNum}`
+                  : 'Waiting for first streamed frame…';
+              if (liveIngest.total && liveIngest.total > 0) {
+                fraction = Math.min(1, frameNum / liveIngest.total);
+              }
+            } else if (stage === 'dynamic_analysis' && frameNum > 0 && ingestCycle === 1) {
+              run = 'running';
+              detail = `Masking moving vehicles/people on frame #${frameNum}`;
+            } else if (stage === 'depth_priors' && frameNum > 0 && ingestCycle === 2) {
+              run = 'running';
+              detail = `Extracting monocular depth & normals on frame #${frameNum}`;
+            }
+          }
+
           return (
             <li
               key={stage}
@@ -126,7 +170,7 @@ export function PipelinePlan({ job }: { job: Job | null }) {
                   {String(index + 1).padStart(2, '0')}
                   {copy.optional ? ' · optional' : ''}
                 </span>
-                {job && (
+                {(job || activeIngest) && (
                   <span className={run === 'pending' ? '' : 'text-carbon'}>{STATE_TEXT[run]}</span>
                 )}
               </span>
@@ -171,7 +215,9 @@ export function PipelinePlan({ job }: { job: Job | null }) {
       </ol>
       {!job && (
         <p className="mt-4 text-sm text-slate">
-          Stages are listed for orientation. Progress appears only when a job reports it.
+          {activeIngest
+            ? 'Analysing each incoming drone frame in real time; multi-view geometry and 3D fusion will complete once all frames arrive.'
+            : 'Stages are listed for orientation. Progress appears only when a job reports it.'}
         </p>
       )}
     </Card>

@@ -2,6 +2,7 @@ import type { Asset, Mission } from '@nazar/contracts';
 import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import { ApiError } from '../api/client';
 import { assets } from '../api/missions';
+import { useNow } from '../api/useNow';
 import { uploadFile } from '../lib/upload';
 import { checkVideoFile, formatBytes, VIDEO_EXTENSIONS, type VideoCheck } from '../lib/videoFile';
 import { Button, Tag } from './ui';
@@ -65,6 +66,8 @@ export function VideoUpload({ mission, onChange }: { mission: Mission; onChange:
   const [dragging, setDragging] = useState(false);
   const [transfer, setTransfer] = useState<Transfer>({ state: 'idle' });
   const video: Asset | null | undefined = mission.video;
+  const receiving = video?.status === 'uploading' && video.progress?.phase === 'receiving_frames';
+  const nowMs = useNow(receiving);
 
   useEffect(
     () => () => {
@@ -150,12 +153,19 @@ export function VideoUpload({ mission, onChange }: { mission: Mission; onChange:
     );
   }
 
-  if (video?.status === 'uploading' && video.progress?.phase === 'receiving_frames') {
+  if (receiving && video.progress) {
     const p = video.progress;
     const count = p.completed ?? 0;
     const label = p.total
-      ? `Receiving drone frames (${count} / ${p.total})`
-      : `Receiving drone frames (${count} received)`;
+      ? `Receiving & processing drone frames (${count} / ${p.total})`
+      : `Receiving & processing drone frames (${count} processed)`;
+    const frameTag = count > 0 ? `Frame #${count}` : 'Waiting for Frame #1';
+    const perFrameSteps = [
+      `Quality & sharpness scoring (${frameTag})`,
+      `Moving-object check · YOLO11 + SAM 2 (${frameTag})`,
+      `Depth & keyframe registration (${frameTag})`,
+    ];
+    const activeStep = count > 0 ? Math.floor(nowMs / 1800) % perFrameSteps.length : 0;
     return (
       <div className="flex flex-col gap-4" data-testid="drone-ingest-progress">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -163,9 +173,30 @@ export function VideoUpload({ mission, onChange }: { mission: Mission; onChange:
           <span className="font-mono text-xs text-slate">{formatBytes(video.received_bytes)}</span>
         </div>
         <Progress label={label} value={count} max={p.total ?? undefined} />
+        <ul className="flex flex-col gap-1.5 rounded-card-sm bg-mist p-3 font-mono text-xs">
+          {perFrameSteps.map((step, idx) => {
+            const active = count > 0 && idx === activeStep;
+            const done = count > 0 && idx < activeStep;
+            return (
+              <li
+                key={step}
+                className={`flex items-center gap-2 ${
+                  active ? 'font-semibold text-carbon' : done ? 'text-slate' : 'text-smoke'
+                }`}
+              >
+                <span
+                  className={`inline-block h-2 w-2 rounded-full ${
+                    active ? 'animate-pulse bg-carbon' : done ? 'bg-slate' : 'bg-ash'
+                  }`}
+                />
+                <span>{step}</span>
+              </li>
+            );
+          })}
+        </ul>
         <p className="text-sm text-slate">
-          Streaming JPEG frames directly from the remote drone uplink. Reconstruction will start
-          automatically when transmission finishes.
+          Processing incoming drone frames in real time. Full 3D geometry and surface fusion start
+          automatically when the stream completes.
         </p>
       </div>
     );

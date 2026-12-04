@@ -31,6 +31,17 @@ export function App() {
   const mesh = displayMesh(job.job);
   const splat = displaySplat(job.job);
 
+  const selectedVideo = missions.selected?.video ?? null;
+  const liveIngest =
+    selectedVideo?.status === 'uploading' &&
+    selectedVideo.progress?.phase === 'receiving_frames' &&
+    job.job === null
+      ? {
+          completed: selectedVideo.progress.completed ?? 0,
+          total: selectedVideo.progress.total ?? null,
+        }
+      : null;
+
   useEffect(() => {
     setLayers(cloud, path, mesh, splat);
   }, [cloud, path, mesh, splat, setLayers]);
@@ -114,7 +125,7 @@ export function App() {
 
         {readyVideo && <PreflightPanel key={readyVideo.id} assetId={readyVideo.id} />}
 
-        <PipelinePlan job={job.job} />
+        <PipelinePlan job={job.job} liveIngest={liveIngest} />
       </main>
       <footer className="inverted bg-carbon text-smoke">
         <div className="mx-auto flex max-w-page flex-wrap justify-between gap-4 px-4 py-8 sm:px-6">
